@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ICU Monitoring Dashboard</title>
+  <link
+    href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+    rel="stylesheet"
+  />
+  <link
+    href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
+    rel="stylesheet"
+  />
+  <style>
+    body { background: #0f172a; color: #e2e8f0; font-family: 'Segoe UI', sans-serif; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; }
+    .card-header { background: #334155; border-radius: 12px 12px 0 0 !important; font-weight: 600; }
+    .metric-card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 1.25rem; text-align: center; }
+    .metric-value { font-size: 2rem; font-weight: 700; color: #38bdf8; }
+    .metric-label { font-size: 0.8rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; }
+    .badge-high { background: #ef4444 !important; }
+    .badge-medium { background: #f97316 !important; }
+    .badge-low { background: #22c55e !important; }
+    .table { color: #e2e8f0; }
+    .table thead th { background: #334155; color: #94a3b8; font-size: 0.75rem; text-transform: uppercase; border: none; }
+    .table tbody tr { border-color: #334155; }
+    .table tbody tr:hover { background: #334155 !important; }
+    .form-control { background: #334155; border-color: #475569; color: #e2e8f0; }
+    .form-control:focus { background: #475569; border-color: #38bdf8; color: #e2e8f0; box-shadow: 0 0 0 0.25rem rgba(56,189,248,.25); }
+    .btn-primary { background: #0ea5e9; border-color: #0ea5e9; }
+    .btn-primary:hover { background: #0284c7; border-color: #0284c7; }
+    .status-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .status-online { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+    .status-offline { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
+    .result-box { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 1rem; }
+    #refresh-bar { height: 3px; background: #0ea5e9; transition: width linear; }
+    .navbar { background: #1e293b !important; border-bottom: 1px solid #334155; }
+  </style>
+</head>
+<body>
+
+<!-- Navbar -->
+<nav class="navbar navbar-dark px-4 py-2">
+  <span class="navbar-brand fw-bold fs-5">
+    <i class="bi bi-hospital me-2 text-info"></i>ICU Monitoring Dashboard
+  </span>
+  <div class="d-flex align-items-center gap-3 flex-wrap">
+    <span class="text-secondary small" id="last-refresh">Đang tải...</span>
+    <a href="http://localhost:8000/docs" target="_blank" class="btn btn-sm btn-outline-info">
+      <i class="bi bi-code-slash me-1"></i>API Docs
+    </a>
+    {% if current_user.is_authenticated %}
+    <div class="dropdown">
+      <button class="btn btn-sm btn-outline-light dropdown-toggle" data-bs-toggle="dropdown">
+        <i class="bi bi-person-circle me-1"></i>{{ current_user.username }}
+        {% if current_user.is_admin() %}
+        <span class="badge ms-1" style="background:#7c3aed;font-size:0.6rem">admin</span>
+        {% endif %}
+      </button>
+      <ul class="dropdown-menu dropdown-menu-end" style="background:#1e293b;border-color:#334155">
+        {% if current_user.is_admin() %}
+        <li>
+          <a class="dropdown-item text-light" href="{{ url_for('admin') }}">
+            <i class="bi bi-shield-fill-check me-2 text-warning"></i>Admin Panel
+          </a>
+        </li>
+        <li><hr class="dropdown-divider border-secondary"></li>
+        {% endif %}
+        <li>
+          <a class="dropdown-item text-danger" href="{{ url_for('logout') }}">
+            <i class="bi bi-box-arrow-right me-2"></i>Đăng xuất
+          </a>
+        </li>
+      </ul>
+    </div>
+    {% endif %}
+  </div>
+</nav>
+<div id="refresh-bar" style="width:100%"></div>
+
+<div class="container-fluid py-4 px-4">
+
+  <!-- Health Status -->
+  <div class="row g-3 mb-4">
+    <div class="col-12">
+      <div class="d-flex align-items-center gap-3 flex-wrap">
+        <div class="d-flex align-items-center gap-2">
+          <span class="status-dot {{ 'status-online' if health else 'status-offline' }}"></span>
+          <span class="fw-semibold">API Server</span>
+          <span class="text-{{ 'success' if health else 'danger' }} small">
+            {{ 'Online' if health else 'Offline' }}
+          </span>
+        </div>
+        {% if health %}
+        <span class="text-secondary small">|</span>
+        <span class="small"><i class="bi bi-robot me-1 text-info"></i>Model: <strong class="text-white">{{ health.get('model', '?') }}</strong></span>
+        <span class="text-secondary small">|</span>
+        <span class="small"><i class="bi bi-database me-1 text-warning"></i>Redis: <strong class="text-white">{{ health.get('redis', '?') }}</strong></span>
+        {% endif %}
+        {% if err_health %}
+        <span class="badge bg-danger">{{ err_health }}</span>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Stats Metrics -->
+  <div class="row g-3 mb-4">
+    <div class="col-md-4">
+      <div class="metric-card">
+        <div class="metric-value" id="stat-processed">{{ stats.get('total_processed', 0) }}</div>
+        <div class="metric-label"><i class="bi bi-activity me-1"></i>Records Processed</div>
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="metric-card">
+        <div class="metric-value text-warning" id="stat-alerts">{{ stats.get('total_alerts', 0) }}</div>
+        <div class="metric-label"><i class="bi bi-bell me-1"></i>Alerts Fired</div>
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="metric-card">
+        <div class="metric-value text-danger" id="stat-icu">{{ stats.get('total_icu_risk', 0) }}</div>
+        <div class="metric-label"><i class="bi bi-heart-pulse me-1"></i>ICU Risk Patients</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Top Risk + Alerts -->
+  <div class="row g-3 mb-4">
+    <!-- Top 10 Risk -->
+    <div class="col-lg-7">
+      <div class="card h-100">
+        <div class="card-header d-flex align-items-center gap-2">
+          <i class="bi bi-exclamation-triangle text-danger"></i>
+          Top 10 Bệnh Nhân Nguy Hiểm Nhất
+        </div>
+        <div class="card-body p-0">
+          {% if top_risk %}
+          <div class="table-responsive">
+            <table class="table table-hover mb-0">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Subject ID</th>
+                  <th>ICU Probability</th>
+                  <th>Risk Level</th>
+                </tr>
+              </thead>
+              <tbody id="top-risk-body">
+                {% for p in top_risk %}
+                <tr>
+                  <td class="text-secondary">{{ loop.index }}</td>
+                  <td class="fw-semibold">{{ p.subject_id }}</td>
+                  <td>
+                    <div class="d-flex align-items-center gap-2">
+                      <div class="progress flex-grow-1" style="height:6px;background:#334155">
+                        <div class="progress-bar bg-danger" style="width:{{ (p.icu_prob * 100)|round }}%"></div>
+                      </div>
+                      <span class="small">{{ "%.1f%%" | format(p.icu_prob * 100) }}</span>
+                    </div>
+                  </td>
+                  <td>
+                    <span class="badge badge-{{ p.risk_level|lower }}">{{ p.risk_level }}</span>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <div class="text-center text-secondary py-5">
+            <i class="bi bi-inbox fs-1 d-block mb-2"></i>
+            Chưa có dữ liệu. Chạy stream processor trước.
+          </div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <!-- Recent Alerts -->
+    <div class="col-lg-5">
+      <div class="card h-100">
+        <div class="card-header d-flex align-items-center gap-2">
+          <i class="bi bi-bell-fill text-warning"></i>
+          Cảnh Báo Gần Nhất
+        </div>
+        <div class="card-body p-0">
+          {% if alerts %}
+          <div class="table-responsive">
+            <table class="table table-hover mb-0">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Loại</th>
+                  <th>Giá trị</th>
+                  <th>Thời gian</th>
+                </tr>
+              </thead>
+              <tbody id="alerts-body">
+                {% for a in alerts %}
+                <tr>
+                  <td class="fw-semibold">{{ a.subject_id }}</td>
+                  <td><span class="badge bg-warning text-dark small">{{ a.alert_type }}</span></td>
+                  <td>{{ "%.1f" | format(a.value | float) }}</td>
+                  <td class="text-secondary small">{{ a.fired_at[-8:] if a.fired_at else '-' }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <div class="text-center text-secondary py-5">
+            <i class="bi bi-check-circle fs-1 d-block mb-2 text-success"></i>
+            Không có alert nào.
+          </div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Patient Lookup -->
+  <div class="row g-3">
+    <div class="col-lg-6">
+      <div class="card">
+        <div class="card-header d-flex align-items-center gap-2">
+          <i class="bi bi-search text-info"></i>
+          Tra Cứu Bệnh Nhân
+        </div>
+        <div class="card-body">
+          <div class="input-group mb-3">
+            <input
+              type="text"
+              id="subject-id-input"
+              class="form-control"
+              placeholder="Nhập Subject ID (vd: 197)"
+              value="197"
+            />
+            <button class="btn btn-primary" onclick="predictPatient()">
+              <i class="bi bi-lightning-charge me-1"></i>Predict
+            </button>
+          </div>
+          <div id="predict-result"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Quick Links -->
+    <div class="col-lg-6">
+      <div class="card">
+        <div class="card-header d-flex align-items-center gap-2">
+          <i class="bi bi-grid text-info"></i>
+          Hệ Thống
+        </div>
+        <div class="card-body">
+          <div class="row g-2">
+            <div class="col-6">
+              <a href="http://localhost:8000/docs" target="_blank" class="btn btn-outline-info w-100">
+                <i class="bi bi-code-slash me-2"></i>API Swagger
+              </a>
+            </div>
+            <div class="col-6">
+              <a href="http://localhost:5000" target="_blank" class="btn btn-outline-success w-100">
+                <i class="bi bi-box me-2"></i>MLflow
+              </a>
+            </div>
+            <div class="col-6">
+              <a href="http://localhost:3000" target="_blank" class="btn btn-outline-warning w-100">
+                <i class="bi bi-bar-chart me-2"></i>Grafana
+              </a>
+            </div>
+            <div class="col-6">
+              <a href="http://localhost:9090" target="_blank" class="btn btn-outline-secondary w-100">
+                <i class="bi bi-graph-up me-2"></i>Prometheus
+              </a>
+            </div>
+            <div class="col-6">
+              <a href="http://localhost:8080" target="_blank" class="btn btn-outline-light w-100">
+                <i class="bi bi-envelope me-2"></i>Kafka UI
+              </a>
+            </div>
+            <div class="col-6">
+              <button class="btn btn-outline-primary w-100" onclick="manualRefresh()">
+                <i class="bi bi-arrow-clockwise me-2"></i>Refresh Now
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+const REFRESH_MS = 10000;
+let refreshTimer = null;
+let barTimer = null;
+
+function updateTimestamp() {
+  const now = new Date();
+  document.getElementById('last-refresh').textContent =
+    'Refresh lúc ' + now.toLocaleTimeString('vi-VN');
+}
+
+function animateBar() {
+  const bar = document.getElementById('refresh-bar');
+  bar.style.transition = 'none';
+  bar.style.width = '100%';
+  requestAnimationFrame(() => {
+    bar.style.transition = `width ${REFRESH_MS}ms linear`;
+    bar.style.width = '0%';
+  });
+}
+
+async function fetchJSON(url) {
+  try {
+    const r = await fetch(url);
+    return await r.json();
+  } catch { return null; }
+}
+
+async function refreshStats() {
+  const data = await fetchJSON('/api/stats');
+  if (!data || data.error) return;
+  const s = data.stats || {};
+  document.getElementById('stat-processed').textContent = s.total_processed ?? 0;
+  document.getElementById('stat-alerts').textContent = s.total_alerts ?? 0;
+  document.getElementById('stat-icu').textContent = s.total_icu_risk ?? 0;
+}
+
+function riskBadge(level) {
+  const cls = { HIGH: 'badge-high', MEDIUM: 'badge-medium', LOW: 'badge-low' };
+  return `<span class="badge ${cls[level] || 'bg-secondary'}">${level}</span>`;
+}
+
+async function refreshTopRisk() {
+  const data = await fetchJSON('/api/top-risk?n=10');
+  if (!data || data.error || !data.top_risk) return;
+  const tbody = document.getElementById('top-risk-body');
+  if (!tbody) return;
+  tbody.innerHTML = data.top_risk.map((p, i) => `
+    <tr>
+      <td class="text-secondary">${i + 1}</td>
+      <td class="fw-semibold">${p.subject_id}</td>
+      <td>
+        <div class="d-flex align-items-center gap-2">
+          <div class="progress flex-grow-1" style="height:6px;background:#334155">
+            <div class="progress-bar bg-danger" style="width:${(p.icu_prob*100).toFixed(0)}%"></div>
+          </div>
+          <span class="small">${(p.icu_prob*100).toFixed(1)}%</span>
+        </div>
+      </td>
+      <td>${riskBadge(p.risk_level)}</td>
+    </tr>
+  `).join('');
+}
+
+async function refreshAlerts() {
+  const data = await fetchJSON('/api/alerts?n=15');
+  if (!data || data.error || !data.alerts) return;
+  const tbody = document.getElementById('alerts-body');
+  if (!tbody) return;
+  tbody.innerHTML = data.alerts.map(a => `
+    <tr>
+      <td class="fw-semibold">${a.subject_id}</td>
+      <td><span class="badge bg-warning text-dark small">${a.alert_type}</span></td>
+      <td>${parseFloat(a.value).toFixed(1)}</td>
+      <td class="text-secondary small">${(a.fired_at || '').slice(-8)}</td>
+    </tr>
+  `).join('');
+}
+
+async function manualRefresh() {
+  await Promise.all([refreshStats(), refreshTopRisk(), refreshAlerts()]);
+  updateTimestamp();
+  animateBar();
+}
+
+async function predictPatient() {
+  const sid = document.getElementById('subject-id-input').value.trim();
+  if (!sid) return;
+  const box = document.getElementById('predict-result');
+  box.innerHTML = '<div class="text-secondary"><span class="spinner-border spinner-border-sm me-2"></span>Đang xử lý...</div>';
+
+  const data = await fetchJSON(`/predict/${sid}`);
+  if (!data) {
+    box.innerHTML = '<div class="alert alert-danger py-2">Không thể kết nối API</div>';
+    return;
+  }
+  if (data.error || data.detail) {
+    box.innerHTML = `<div class="alert alert-warning py-2">${data.error || data.detail}</div>`;
+    return;
+  }
+
+  const emoji = { HIGH: '🔴', MEDIUM: '🟠', LOW: '🟢' };
+  const risk = data.risk_level || '';
+  const vitals = data.vitals || {};
+
+  box.innerHTML = `
+    <div class="result-box">
+      <div class="row g-3 mb-3">
+        <div class="col-4 text-center">
+          <div class="small text-secondary">Dự đoán</div>
+          <div class="fw-bold ${data.icu_pred === 1 ? 'text-danger' : 'text-success'}">
+            ${data.icu_pred === 1 ? 'Nguy cơ ICU' : 'An toàn'}
+          </div>
+        </div>
+        <div class="col-4 text-center">
+          <div class="small text-secondary">Xác suất</div>
+          <div class="fw-bold text-info">${(data.icu_prob * 100).toFixed(1)}%</div>
+        </div>
+        <div class="col-4 text-center">
+          <div class="small text-secondary">Risk Level</div>
+          <div class="fw-bold">${emoji[risk] || '⚪'} ${risk}</div>
+        </div>
+      </div>
+      ${Object.keys(vitals).length ? `
+      <hr class="border-secondary my-2"/>
+      <div class="small text-secondary mb-2">Vitals từ Online Feature Store:</div>
+      <div class="row g-2">
+        ${[
+          ['Heart Rate', vitals.heart_rate, 'bpm'],
+          ['SpO2', vitals.spo2, '%'],
+          ['Temperature', vitals.temperature, '°C'],
+          ['Sys BP', vitals.systolic_bp, 'mmHg'],
+          ['Age', vitals.age, ''],
+          ['Lactate', vitals.lactate, ''],
+          ['Creatinine', vitals.creatinine, ''],
+          ['Gender', vitals.gender, ''],
+        ].map(([label, val, unit]) => `
+          <div class="col-6 col-md-3">
+            <div class="p-2 rounded" style="background:#0f172a">
+              <div class="small text-secondary">${label}</div>
+              <div class="fw-semibold">${val !== undefined && val !== null ? val : '-'}${unit}</div>
+            </div>
+          </div>
+        `).join('')}
+      </div>` : ''}
+    </div>
+  `;
+}
+
+// Enter key trigger
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('subject-id-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter') predictPatient();
+  });
+  updateTimestamp();
+  animateBar();
+  setInterval(async () => {
+    await manualRefresh();
+  }, REFRESH_MS);
+});
+</script>
+</body>
+</html>
